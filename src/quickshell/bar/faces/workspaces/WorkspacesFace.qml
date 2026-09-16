@@ -102,7 +102,7 @@ Item {
         return {};
     }
 
-    readonly property bool perMonitorNumbering: Compositor.name === "hyprland" && workspacesSettings.perMonitorNumbering === true
+    readonly property bool perMonitorNumbering: Compositor.name === "hyprland" && !workspaceGroupsPerMonitor && workspacesSettings.perMonitorNumbering === true
     readonly property var monitorBlock: {
         let m = workspacesSettings.monitors;
         return (perMonitorNumbering && m && m[myOutput]) ? m[myOutput] : null;
@@ -123,6 +123,68 @@ Item {
         return ws ? ws.id : -1;
     }
 
+    // The block size, shared by every bar and by qs_manager.sh. Deliberately not
+    // baseWorkspaceCount: that one is per-bar and purely visual (the side bar has
+    // its own sideWorkspaceCount), so using it as the stride would let a vertical
+    // bar address a different block than the keybinds and the horizontal bar.
+    readonly property int groupSize: {
+        let dummy = configRevision;
+        if (typeof Config !== "undefined" && Config.rawSettings) {
+            if (Config.rawSettings.bar && Config.rawSettings.bar.workspaceCount !== undefined) {
+                return Math.max(2, Math.min(10, Config.rawSettings.bar.workspaceCount));
+            }
+            if (Config.rawSettings.general && Config.rawSettings.general.workspaceCount !== undefined) {
+                return Math.max(2, Math.min(10, Config.rawSettings.general.workspaceCount));
+            }
+            if (Config.rawSettings.workspaceCount !== undefined) {
+                return Math.max(2, Math.min(10, Config.rawSettings.workspaceCount));
+            }
+        }
+        return 8;
+    }
+
+    // Workspaces split into one block of baseWorkspaceCount per monitor (1-N,
+    // N+1-2N, ...). Without this, a bar on the second monitor never lights up and
+    // switching on the primary makes both bars look like they moved.
+    property bool workspaceGroupsPerMonitor: {
+        let dummy = configRevision;
+        return (typeof Config !== "undefined" && Config.rawSettings && Config.rawSettings.bar)
+            ? (Config.rawSettings.bar.workspaceGroupsPerMonitor === true) : false;
+    }
+
+    // The stride is the configured count, not the grown one: workspaceCount can
+    // expand past it to show an out-of-range workspace, and a moving stride would
+    // shift every other monitor's block along with it.
+    readonly property int groupOffset: {
+        if (!workspaceGroupsPerMonitor) return 0;
+        // Hyprland only: the niri, sway and mango paths track their own active index and
+        // dispatch plain numbers, so an offset would desync the pills from focus.
+        if (Compositor.name !== "hyprland") return 0;
+        if (!barWindow || !barWindow.screen) return 0;
+        // Ordered left to right, y breaking ties so stacked screens keep a stable
+        // order. Matched by name rather than by x, because two screens can sit at
+        // the same coordinate and would otherwise both claim the first group.
+        let ordered = Quickshell.screens.map(sc => sc).sort((a, b) => (a.x - b.x) || (a.y - b.y));
+        let i = ordered.findIndex(sc => sc.name === barWindow.screen.name);
+        return (i < 0 ? 0 : i) * groupSize;
+    }
+
+    // Index inside this bar's own group, or -1 when another monitor is focused.
+    readonly property int hlLocalIndex: {
+        const fw = Hyprland.focusedWorkspace;
+        if (!fw) return -1;
+        const l = fw.id - groupOffset - 1;
+        return (l >= 0 && l < groupSize) ? l : -1;
+    }
+    // When focus is on the other screen we keep the last local one, so an unfocused
+    // monitor's bar still shows where that monitor stands instead of going blank.
+    property int lastLocalIndex: -1
+    onHlLocalIndexChanged: if (hlLocalIndex >= 0) lastLocalIndex = hlLocalIndex;
+
+    // Growth is capped at the group with per-monitor groups on: a workspace past
+    // it belongs to another monitor, so growing further would render that
+    // monitor's ids here. Inside the group it still grows, which is what lets a
+    // bar display fewer workspaces than the block actually spans.
     property int workspaceCount: {
         let base = baseWorkspaceCount;
         let act = activeIndex;
@@ -131,6 +193,7 @@ Item {
         if (Compositor.name === "niri" && niriMaxWorkspaceIndex >= count) count = niriMaxWorkspaceIndex + 1;
         if (Compositor.name === "mango" && mangoTagCount > 0) count = Math.min(count, mangoTagCount);
         if (blockSize > 0) count = Math.min(count, blockSize);
+        if (workspaceGroupsPerMonitor) count = Math.min(count, groupSize);
         return Math.max(2, count);
     }
 
@@ -207,7 +270,7 @@ Item {
         if (Compositor.name === "niri") return !!(niriExistingMap[index] && niriOccupiedMap[index]);
         if (Compositor.name === "sway") return !!swayOccupiedMap[index];
         if (Compositor.name === "mango") return !!(mangoOccupiedMap && MangoState.isOccupied(myOutput, index));
-        let ws = wsForId(hyprBase + index + 1);
+        let ws = wsForId(hyprBase + index + 1 + groupOffset);
         return ws !== null && ws.toplevels && ws.toplevels.values && ws.toplevels.values.length > 0;
     }
 
@@ -225,7 +288,7 @@ Item {
         } else if (Compositor.name === "mango") {
             Quickshell.execDetached(["mmsg", "dispatch", "view," + wsId]);
         } else if (Compositor.name === "hyprland") {
-            Hyprland.dispatch("hl.dsp.focus({ workspace = " + wsId + " })");
+            Hyprland.dispatch("hl.dsp.focus({ workspace = " + (wsId + groupOffset) + " })");
         }
     }
 
@@ -238,6 +301,9 @@ Item {
         } else if (Compositor.name === "mango") {
             idx = mangoActiveIndex;
         } else {
+            // Sticky only makes sense with per-monitor groups; without them the
+            // index stays absolute so the list can grow past the configured count.
+            if (workspaceGroupsPerMonitor) return lastLocalIndex;
             if (hyprActiveId < 0) return -1;
             idx = hyprActiveId - 1 - hyprBase;
             if (blockSize > 0 && idx >= blockSize) idx = -1;
