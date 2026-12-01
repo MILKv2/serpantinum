@@ -11,6 +11,8 @@ SettingsBlob {
 
     SettingsRow {
         rootObj: section.tab.rootObj
+        settingId: "general_mute_sfx"
+        searchKeywords: "sound effects sfx audio mute silent ui clicks feedback"
         icon: "󰝟"
         title: I18n.t("guide.general.mutesfx.title") || "Mute SFX"
         description: I18n.t("guide.general.mutesfx.desc") || "Disable user interface sound effects"
@@ -22,20 +24,21 @@ SettingsBlob {
             handleColor: ThemeBackend.crust
             handleOffColor: ThemeBackend.text
             onToggled: function(c) {
-                section.tab.muteSfx = c;
                 if (typeof Sounds !== "undefined") {
                     Sounds.generalSettings = Object.assign({}, Sounds.generalSettings || {}, { "muteSfx": c });
                 }
-                section.tab.updateGeneralSettings();
+                section.tab.setGeneralSetting("muteSfx", c);
             }
         }
     }
 
     SettingsRow {
         rootObj: section.tab.rootObj
+        settingId: "general_sfx_volume"
+        searchKeywords: "sound effects sfx audio volume loudness level ui clicks"
         icon: "󰕾"
-        title: I18n.t("guide.general.sfxvolume.title") || "SFX Volume"
-        description: I18n.t("guide.general.sfxvolume.desc") || "Volume level for user interface sound effects"
+        title: I18n.t("guide.general.sfxvolume.title", "SFX volume")
+        description: I18n.t("guide.general.sfxvolume.desc", "Volume level for user interface sound effects")
 
         Draggable {
             id: sfxVolumeSlider
@@ -56,25 +59,25 @@ SettingsBlob {
             onMoved: function(val) {
                 let rounded = Math.round(val);
                 if (section.tab.sfxVolume !== rounded) {
-                    section.tab.sfxVolume = rounded;
                     if (typeof Sounds !== "undefined") {
                         Sounds.generalSettings = Object.assign({}, Sounds.generalSettings || {}, { "sfxVolume": rounded });
                     }
-                    section.tab.sfxVolumeDebounceTimer.restart();
+                    section.tab.setGeneralSettingDebounced("sfxVolume", rounded);
                 }
             }
             onDragFinished: {
-                section.tab.sfxVolumeDebounceTimer.stop();
-                section.tab.updateGeneralSettings();
+                section.tab.flushGeneralSettings();
             }
         }
     }
 
     SettingsRow {
         rootObj: section.tab.rootObj
+        settingId: "general_max_volume"
+        searchKeywords: "maximum volume limit ceiling boost overamplification 150 200 percent loudness"
         icon: "󰝝"
-        title: I18n.t("guide.general.maxvolume.title") || "Maximum volume"
-        description: I18n.t("guide.general.maxvolume.desc") || "Upper limit for the volume slider, OSD and media keys"
+        title: I18n.t("guide.general.maxvolume.title", "Maximum volume")
+        description: I18n.t("guide.general.maxvolume.desc", "Upper limit for the volume slider, OSD and media keys")
 
         NumberSelector {
             id: maxVolumeSelector
@@ -98,8 +101,7 @@ SettingsBlob {
             onValueChanged: {
                 let val = Math.round(value);
                 if (val !== section.tab.maxVolume && val >= 100 && val <= 200) {
-                    section.tab.maxVolume = val;
-                    section.tab.maxVolumeDebounceTimer.restart();
+                    section.tab.setGeneralSettingDebounced("maxVolume", val);
                 }
             }
         }

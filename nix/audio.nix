@@ -6,13 +6,13 @@
 }:
 stdenv.mkDerivation (finalAttrs: {
   pname = "serpantinum-audio";
-  version = "0.3.1";
+  version = "0.4.1";
 
   src = fetchFromGitHub {
     owner = "ilyamiro";
     repo = "serpantinum-audio";
     rev = "v${finalAttrs.version}";
-    hash = "sha256-Ebr8w6cwITA0A9FQMBZ2GhlzYEq8RT88mW5TO0Fiq6c=";
+    hash = "sha256-kcC+Pdy3yiMpbME7ay1I4DkMnzBSoeWWn57dVRsMm/E=";
   };
 
   strictDeps = true;

@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Layouts
 import "../../../"
+import "../../../bar"
 import "../../../reusables"
 import "../../../reusables/guide"
 
@@ -11,7 +12,7 @@ BarModuleCard {
     styles: card.tab.menuStyles
     currentStyle: card.tab.menuStyle
     styleSettingId: "bar_menu_style"
-    styleKeywords: "menu style look button icon layout"
+    styleKeywords: "menu style look button icon christmas festive layout"
     styleIcon: "󰒓"
     styleTitle: I18n.t("guide.bar.menu.style.title", "Style")
     styleDescription: I18n.t("guide.bar.menu.style.desc", "Choose the visual appearance of the menu module")
@@ -20,54 +21,31 @@ BarModuleCard {
     widgetComponent: Component {
         BarPreviewWidget {
             property string menuStyle: variantId !== "" ? variantId : tab.menuStyle
-            property bool menuShowSettings: tab.menuShowSettings
-            property bool menuShowLauncher: tab.menuShowLauncher
+            property var menuItems: tab.menuItems
         }
     }
 
     SettingsRow {
         rootObj: card.rootObj
-        settingId: "bar_menu_show_settings"
-        searchKeywords: "menu settings gear guide icon button"
+        settingId: "bar_menu_items"
+        searchKeywords: "menu buttons order reorder drag settings launcher night light caffeine shuffle wallpaper color picker colorpicker clipboard show hide"
         baseColor: Qt.alpha(ThemeBackend.surface1, 0.35)
-        icon: "󰒓"
-        title: I18n.t("guide.bar.menu.show_settings.title", "Show settings icon")
-        description: I18n.t("guide.bar.menu.show_settings.desc", "Display the button that opens settings")
+        icon: "󰍜"
+        title: I18n.t("guide.bar.menu.items.title", "Buttons")
+        description: I18n.t("guide.bar.menu.items.desc", "Drag buttons to reorder them, or move them to available to hide them")
 
-        Toggle {
-            Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
-            checked: card.tab.menuShowSettings
-            enabled: !checked || card.tab.menuShowLauncher
-            accentColor: ThemeBackend.mauve
-            baseColor: ThemeBackend.surface1
-            handleColor: ThemeBackend.crust
-            handleOffColor: ThemeBackend.text
-            onToggled: function(c) {
-                card.tab.setMenuShowSettings(c);
-            }
-        }
-    }
-
-    SettingsRow {
-        rootObj: card.rootObj
-        settingId: "bar_menu_show_launcher"
-        searchKeywords: "menu launcher search apps icon button"
-        baseColor: Qt.alpha(ThemeBackend.surface1, 0.35)
-        icon: "󰍉"
-        title: I18n.t("guide.bar.menu.show_launcher.title", "Show launcher icon")
-        description: I18n.t("guide.bar.menu.show_launcher.desc", "Display the search button that opens the launcher")
-
-        Toggle {
-            Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
-            checked: card.tab.menuShowLauncher
-            enabled: !checked || card.tab.menuShowSettings
-            accentColor: ThemeBackend.mauve
-            baseColor: ThemeBackend.surface1
-            handleColor: ThemeBackend.crust
-            handleOffColor: ThemeBackend.text
-            onToggled: function(c) {
-                card.tab.setMenuShowLauncher(c);
-            }
+        bottomContent: DragChipEditor {
+            rootObj: card.rootObj
+            items: BarModuleRegistry.menuItemIds.map(id => ({
+                id: id,
+                icon: BarModuleRegistry.menuItemIcon(id),
+                label: I18n.t("guide.bar.menu.items." + (id === "nightlight" ? "night_light" : (id === "colorpicker" ? "color_picker" : id)))
+            }))
+            lists: [
+                { key: "shown", title: I18n.t("guide.bar.config.shown", "Shown"), ids: card.tab.menuItems, minCount: 1 },
+                { key: "available", title: I18n.t("guide.bar.config.available", "Available") }
+            ]
+            onEdited: result => card.tab.setMenuItems(result.shown)
         }
     }
 }

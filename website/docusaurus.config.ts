@@ -3,6 +3,8 @@ import type {Config} from '@docusaurus/types';
 import type * as Preset from '@docusaurus/preset-classic';
 
 const CF_BEACON_TOKEN = 'c2690c3444a34bc4aed5966aa3778e88';
+const FONT_STYLESHEET_URL =
+  'https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:ital,wght@0,400;0,500;0,600;0,700;1,400&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap';
 
 const config: Config = {
   title: 'Serpantinum',
@@ -15,6 +17,7 @@ const config: Config = {
 
   url: 'https://serpantinum.dev',
   baseUrl: '/',
+  trailingSlash: false,
 
   organizationName: 'ilyamiro',
   projectName: 'serpantinum',
@@ -26,15 +29,39 @@ const config: Config = {
     locales: ['en'],
   },
 
+  customFields: {
+    presetsApi:
+      process.env.NODE_ENV === 'development'
+        ? 'http://localhost:8787'
+        : 'https://serpantinum-presets.ilyamiro-work.workers.dev',
+  },
+
+  clientModules: [require.resolve('./src/clientModules/themeMotion.ts')],
+
   scripts: [
     {
       src: 'https://static.cloudflareinsights.com/beacon.min.js',
-      type: 'module',
+      defer: true,
       'data-cf-beacon': JSON.stringify({token: CF_BEACON_TOKEN, spa: true}),
     },
   ],
 
   headTags: [
+    {
+      tagName: 'link',
+      attributes: {rel: 'preconnect', href: 'https://fonts.googleapis.com'},
+    },
+    {
+      tagName: 'link',
+      attributes: {rel: 'preconnect', href: 'https://fonts.gstatic.com', crossorigin: 'anonymous'},
+    },
+    {
+      tagName: 'link',
+      attributes: {
+        rel: 'stylesheet',
+        href: FONT_STYLESHEET_URL,
+      },
+    },
     {
       tagName: 'link',
       attributes: {rel: 'icon', href: '/favicon-48.png', type: 'image/png', sizes: '48x48'},
@@ -47,33 +74,6 @@ const config: Config = {
       tagName: 'link',
       attributes: {rel: 'apple-touch-icon', href: '/apple-touch-icon.png'},
     },
-    {
-      tagName: 'link',
-      attributes: {
-        rel: 'preload',
-        href: '/img/logo-dark.svg',
-        as: 'image',
-        type: 'image/svg+xml',
-      },
-    },
-    {
-      tagName: 'link',
-      attributes: {
-        rel: 'preload',
-        href: '/img/logo-light.svg',
-        as: 'image',
-        type: 'image/svg+xml',
-      },
-    },
-    {
-      tagName: 'link',
-      attributes: {
-        rel: 'preload',
-        href: '/img/logo.svg',
-        as: 'image',
-        type: 'image/svg+xml',
-      },
-    },
   ],
 
   themes: [
@@ -85,7 +85,7 @@ const config: Config = {
         docsDir: '../docs',
         indexBlog: false,
         searchBarShortcutHint: false,
-        highlightSearchTermsOnTargetPage: true,
+        highlightSearchTermsOnTargetPage: false,
         explicitSearchResultPath: true,
       },
     ],
@@ -103,7 +103,7 @@ const config: Config = {
         },
         blog: false,
         theme: {
-          customCss: ['./src/css/custom.css', './src/css/docs.css'],
+          customCss: ['./src/css/custom.css', './src/css/docs.css', './src/css/festive.css'],
         },
       } satisfies Preset.Options,
     ],
@@ -131,6 +131,11 @@ const config: Config = {
           position: 'left',
         },
         {
+          to: '/presets',
+          label: 'Presets',
+          position: 'left',
+        },
+        {
           href: 'https://github.com/ilyamiro/serpantinum/blob/master/CHANGELOG.md',
           label: 'Changelog',
           position: 'left',
@@ -146,6 +151,20 @@ const config: Config = {
           position: 'right',
           className: 'navbar-github-link',
           'aria-label': 'GitHub repository',
+        },
+        {
+          href: 'https://www.reddit.com/r/serpantinum',
+          label: 'Reddit',
+          position: 'right',
+          className: 'navbar-reddit-link',
+          'aria-label': 'Reddit community',
+        },
+        {
+          href: 'https://t.me/serpantinum_git',
+          label: 'Telegram',
+          position: 'right',
+          className: 'navbar-telegram-link',
+          'aria-label': 'Telegram channel',
         },
         {
           href: 'https://ko-fi.com/ilyamiro',

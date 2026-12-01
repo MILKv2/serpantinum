@@ -4,16 +4,18 @@ import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
 import Quickshell.Services.Pam
-import Quickshell.Services.UPower
 import "../"
+import "LockIntro.js" as LockIntro
 
 Scope {
     id: root
 
     property string freezeTimestamp: ""
     property bool staticLock: false
+    property string introAnimation: "wave"
     property bool isUnlocking: false
     property int resumeRevision: 0
+    property int shownSurfaces: 0
 
     property int connectedScreenCount: 1
     property bool fingerprintAvailable: false
@@ -22,6 +24,7 @@ Scope {
     property bool fpGotInfo: false
     property bool fpAborting: false
     property bool pwAborting: false
+    property string pendingPassword: ""
     property bool fpBlocked: false
     property int fpResumeRetries: 0
     property bool noFpPamReady: false
@@ -29,18 +32,18 @@ Scope {
     property string defaultPamConfig: ""
     readonly property string noFpPamDir: Caching.getRunDir("lock") + "/pam"
     readonly property int passwordLockoutMs: 30000
-    readonly property var lockscreenSettings: Config.getSetting("lockscreen", { "fingerprintEnabled": true, "attemptLimitEnabled": false, "passwordMaxAttempts": 5, "fingerprintMaxAttempts": 5 })
+    readonly property var lockscreenSettings: Config.peekSetting("lockscreen", { "fingerprintEnabled": true, "attemptLimitEnabled": false, "passwordMaxAttempts": 5, "fingerprintMaxAttempts": 5 })
     readonly property bool fingerprintEnabled: lockscreenSettings.fingerprintEnabled !== false
     readonly property bool attemptLimitEnabled: lockscreenSettings.attemptLimitEnabled === true
     readonly property int passwordMaxAttempts: Math.max(1, Math.round(Number(lockscreenSettings.passwordMaxAttempts) || 5))
     readonly property int fingerprintMaxAttempts: Math.max(1, Math.round(Number(lockscreenSettings.fingerprintMaxAttempts) || 5))
 
-    readonly property bool isDesktop: UPower.displayDevice.ready ? !UPower.displayDevice.isLaptopBattery : SystemInfo.isDesktop
-    readonly property int batCap: UPower.displayDevice.ready ? Math.round(UPower.displayDevice.percentage * 100) : 0
+    readonly property bool isDesktop: SysData.isDesktop
+    readonly property int batCap: SysData.batteryCapacity
     readonly property string batPercent: batCap + "%"
-    readonly property string batStatus: UPower.displayDevice.ready ? (UPower.displayDevice.state === UPowerDeviceState.FullyCharged ? "Full" : (UPower.displayDevice.state === UPowerDeviceState.Charging ? "Charging" : "Unknown")) : "Unknown"
-    readonly property bool isCharging: UPower.displayDevice.ready && (UPower.displayDevice.state === UPowerDeviceState.Charging || UPower.displayDevice.state === UPowerDeviceState.FullyCharged)
-    readonly property string batIcon: isCharging ? "󰂄" : (batCap > 20 ? "󰁹" : "󰂃")
+    readonly property string batStatus: SysData.batteryStatus === "Fully Charged" ? "Full" : SysData.batteryStatus
+    readonly property bool isCharging: SysData.isCharging
+    readonly property string batIcon: SysData.batteryIcon
 
     readonly property color batDynamicColor: {
         if (batCap <= 15 && !isCharging) return ThemeBackend.red;
@@ -220,8 +223,12 @@ Scope {
         fpPam.start();
     }
 
+    function usesNoFpPassword() {
+        return (!root.fingerprintEnabled || root.fpBlocked || root.fpResumeRetries > 0) && root.noFpPamReady;
+    }
+
     function applyPasswordConfig() {
-        if ((!root.fingerprintEnabled || root.fpBlocked || root.fpResumeRetries > 0) && root.noFpPamReady) {
+        if (root.usesNoFpPassword()) {
             pam.configDirectory = root.noFpPamDir;
             pam.config = "serpantinum-nofp";
         } else {
@@ -244,7 +251,24 @@ Scope {
     function beginAuth() {
         if (!rootLock.locked || root.isUnlocking) return;
         root.startFingerprint();
-        passwordStartTimer.restart();
+        if (root.usesNoFpPassword()) root.startPassword(true);
+        else passwordStartTimer.restart();
+    }
+
+    function submitPassword(text) {
+        if (text.length === 0 || lockUI.authenticating || lockUI.lockedOut || root.isUnlocking) return;
+        lockUI.authenticating = true;
+        lockUI.statusText = I18n.t("lock.status.authenticating");
+        lockUI.failed = false;
+        if (pam.responseRequired) pam.respond(text);
+        else root.pendingPassword = text;
+    }
+
+    function clearPendingPassword() {
+        if (root.pendingPassword === "") return;
+        root.pendingPassword = "";
+        lockUI.authenticating = false;
+        lockUI.statusText = I18n.t("lock.status.locked");
     }
 
     function stopAuth() {
@@ -252,6 +276,7 @@ Scope {
         fingerprintSettleTimer.stop();
         passwordStartTimer.stop();
         passwordRetryTimer.stop();
+        root.clearPendingPassword();
         root.fpAborting = true;
         root.fpHolding = false;
         if (fpPam.active) fpPam.abort();
@@ -289,6 +314,7 @@ Scope {
     }
 
     function startPasswordLockout() {
+        root.clearPendingPassword();
         lockUI.lockedOut = true;
         lockUI.statusText = I18n.t("lock.status.too_many_attempts", "Too many attempts");
         passwordLockoutTimer.restart();
@@ -347,6 +373,7 @@ Scope {
     function lock() {
         if (rootLock.locked) return;
         root.staticLock = false;
+        root.introAnimation = LockIntro.pick(Config.peekSetting("lockscreen", {}));
         let ts = Date.now().toString();
         let mons = [];
         if (Quickshell.screens) {
@@ -375,6 +402,8 @@ Scope {
         lockUI.fpFailures = 0;
         lockUI.pwFailures = 0;
         lockUI.lockedOut = false;
+        lockUI.inputActive = false;
+        lockUI.passwordText = "";
         passwordLockoutTimer.stop();
         root.fpBlocked = false;
         root.fpResumeRetries = 0;
@@ -382,8 +411,20 @@ Scope {
         root.fpUnsupported = false;
         root.fingerprintAvailable = false;
         fingerprintUnlockTimer.stop();
+        root.shownSurfaces = 0;
         rootLock.locked = true;
         pamActionTimer.start();
+    }
+
+    function surfaceShown() {
+        root.shownSurfaces++;
+        root.markLockedWhenShown();
+    }
+
+    function markLockedWhenShown() {
+        if (rootLock.secure && root.shownSurfaces >= root.connectedScreenCount) {
+            Quickshell.execDetached(["touch", Caching.getRunDir("lock") + "/locked"]);
+        }
     }
 
     function finishUnlock() {
@@ -429,6 +470,11 @@ Scope {
         property int fpFailures: 0
         property int pwFailures: 0
         property bool lockedOut: false
+        property bool inputActive: false
+        property string passwordText: ""
+        function submitPassword(text) {
+            root.submitPassword(text);
+        }
         readonly property string fpLabel: {
             switch (fpState) {
             case "failed": return I18n.t("lock.fingerprint.not_recognized");
@@ -457,6 +503,13 @@ Scope {
 
     PamContext {
         id: pam
+
+        onResponseRequiredChanged: {
+            if (!responseRequired || root.pendingPassword === "") return;
+            let text = root.pendingPassword;
+            root.pendingPassword = "";
+            respond(text);
+        }
 
         onCompleted: (result) => {
             lockUI.authenticating = false;
@@ -500,13 +553,9 @@ Scope {
     WlSessionLock {
         id: rootLock
         locked: false
+        onSecureChanged: root.markLockedWhenShown()
         onLockedChanged: {
-            let lockFile = Caching.getRunDir("lock") + "/locked";
-            if (locked) {
-                Quickshell.execDetached(["touch", lockFile]);
-            } else {
-                Quickshell.execDetached(["rm", "-f", lockFile]);
-            }
+            if (!locked) Quickshell.execDetached(["rm", "-f", Caching.getRunDir("lock") + "/locked"]);
         }
 
         surface: Component {

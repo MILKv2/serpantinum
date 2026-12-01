@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 
 VERBOSE=false
+USE_VULKAN=false
 
 BIN_DIR="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
 if [ -z "$SERPANTINUM_DIR" ]; then
@@ -92,6 +93,7 @@ show_help() {
     echo ""
     echo "$(t "daemon.cli.options")"
     echo "  -v, --verbose               $(t "daemon.cli.opt_verbose")"
+    echo "  --vulkan                    $(t "daemon.cli.opt_vulkan")"
     echo "  -V, --version               $(t "daemon.cli.opt_version")"
     echo "  -h, --help                  $(t "daemon.cli.opt_help")"
     echo ""
@@ -103,6 +105,10 @@ while [ $# -gt 0 ]; do
         -v|--verbose)
             VERBOSE=true
             export SERPANTINUM_VERBOSE=true
+            shift
+            ;;
+        --vulkan)
+            USE_VULKAN=true
             shift
             ;;
         -V|--version)
@@ -140,19 +146,21 @@ if [ "$COMMAND" == "stop" ]; then
     if [ -n "$pid" ] && is_alive "$pid"; then
         terminate_and_wait "$pid" 3
     else
-        pkill -TERM -f "focus_daemon.py" 2>/dev/null
+        pkill -TERM -f "serpantinum-core screentime track" 2>/dev/null
         if [ -n "$MAIN_QML" ]; then
             pkill -TERM -f "quickshell.*$MAIN_QML" 2>/dev/null
         fi
         sleep 0.2
     fi
 
-    pkill -KILL -f "focus_daemon.py" 2>/dev/null
+    pkill -KILL -f "serpantinum-core screentime track" 2>/dev/null
     if [ -n "$MAIN_QML" ]; then
         pkill -KILL -f "quickshell.*$MAIN_QML" 2>/dev/null
     fi
     pkill -TERM -f "wl-paste --watch echo 1" 2>/dev/null
-    bash "$SERPANTINUM_DIR/scripts/blue_light_filter.sh" stop >/dev/null 2>&1
+    bash "$SERPANTINUM_DIR/scripts/gamma.sh" stop >/dev/null 2>&1
+    command -v serpantinum-core >/dev/null 2>&1 && serpantinum-core quit >/dev/null 2>&1
+    command -v serpantinum-audio >/dev/null 2>&1 && serpantinum-audio ctl quit >/dev/null 2>&1
 
     rm -f "/tmp/serpantinumd.pid" 2>/dev/null
     rm -f "/tmp/serpantinumd.lock" 2>/dev/null
@@ -192,6 +200,18 @@ wallpaper_decoder() {
     echo none
 }
 
+configure_vulkan() {
+    export QSG_RHI_BACKEND="vulkan"
+    export SERPANTINUM_SET_RHI_BACKEND="1"
+    [ -z "${VK_LOADER_DRIVERS_DISABLE+x}" ] || return 0
+    local vendors
+    vendors="$(cat /sys/class/drm/renderD*/device/vendor 2>/dev/null)"
+    if grep -qx "0x10de" <<< "$vendors" && grep -qvx "0x10de" <<< "$vendors"; then
+        export VK_LOADER_DRIVERS_DISABLE="*nvidia*,*nouveau*"
+        export SERPANTINUM_SET_VK_DISABLE="1"
+    fi
+}
+
 if [ "$COMMAND" == "start" ]; then
     exec 9>"/tmp/serpantinumd.lock"
 
@@ -204,7 +224,7 @@ if [ "$COMMAND" == "start" ]; then
             exit 1
         fi
 
-        pkill -KILL -f "focus_daemon.py" 2>/dev/null
+        pkill -KILL -f "serpantinum-core screentime track" 2>/dev/null
         if [ -n "$MAIN_QML" ]; then
             pkill -KILL -f "quickshell.*$MAIN_QML" 2>/dev/null
         fi
@@ -235,7 +255,7 @@ if [ "$COMMAND" == "start" ]; then
         for group in "$QS_PID" "$LAUNCH_PID"; do
             [ -n "$group" ] && kill -TERM -- "-$group" 2>/dev/null
         done
-        pkill -TERM -f "focus_daemon.py" 2>/dev/null
+        pkill -TERM -f "serpantinum-core screentime track" 2>/dev/null
 
         local count=0
         while [ "$count" -lt 20 ]; do
@@ -249,8 +269,10 @@ if [ "$COMMAND" == "start" ]; then
         for group in "$QS_PID" "$LAUNCH_PID"; do
             [ -n "$group" ] && kill -KILL -- "-$group" 2>/dev/null
         done
-        pkill -KILL -f "focus_daemon.py" 2>/dev/null
-        bash "$SERPANTINUM_DIR/scripts/blue_light_filter.sh" stop 9>&- >/dev/null 2>&1
+        pkill -KILL -f "serpantinum-core screentime track" 2>/dev/null
+        bash "$SERPANTINUM_DIR/scripts/gamma.sh" stop 9>&- >/dev/null 2>&1
+        command -v serpantinum-core >/dev/null 2>&1 && serpantinum-core quit 9>&- >/dev/null 2>&1
+        command -v serpantinum-audio >/dev/null 2>&1 && serpantinum-audio ctl quit 9>&- >/dev/null 2>&1
 
         exec 9>&- 2>/dev/null
         rm -f "/tmp/serpantinumd.pid" 2>/dev/null
@@ -263,6 +285,7 @@ if [ "$COMMAND" == "start" ]; then
     [ "$VERBOSE" = true ] && echo "$(t "daemon.launching")"
 
     (
+        bash "$SERPANTINUM_DIR/scripts/migrate_niri_overview.sh"
         bash "$SERPANTINUM_DIR/scripts/migrate_easyeffects.sh"
         command -v serpantinum-audio >/dev/null 2>&1 && serpantinum-audio start
     ) 9>&- >/dev/null 2>&1 &
@@ -275,6 +298,7 @@ if [ "$COMMAND" == "start" ]; then
     if [ -d /proc/driver/nvidia ]; then
         export QT_FFMPEG_DECODING_HW_DEVICE_TYPES="${QT_FFMPEG_DECODING_HW_DEVICE_TYPES-$(wallpaper_decoder)}"
     fi
+    [ "$USE_VULKAN" = true ] && configure_vulkan
     setsid quickshell -p "$MAIN_QML" 9>&- &
     QS_PID=$!
 

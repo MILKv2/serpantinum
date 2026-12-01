@@ -143,19 +143,31 @@ Singleton {
 
     // Upper limit for every volume surface (popup sliders, OSD, bar widget) and
     // for scripts/volume.sh. Percentage; 100 keeps the classic behaviour.
-    property var generalSettings: Config.getSetting("general", { "maxVolume": 100 })
     readonly property int maxVolume: {
-        let v = (generalSettings && generalSettings.maxVolume !== undefined) ? Number(generalSettings.maxVolume) : 100;
+        let raw = (typeof Config !== "undefined" && Config.rawSettings) ? Config.rawSettings : null;
+        let g = raw && raw.general ? raw.general : null;
+        let v = (g && g.maxVolume !== undefined) ? Number(g.maxVolume) : 100;
         if (isNaN(v)) return 100;
         return Math.max(100, Math.min(200, Math.round(v)));
     }
     readonly property real maxVolumeFactor: maxVolume / 100.0
 
-    Connections {
-        target: Config
-        function onSettingsLoaded() {
-            root.generalSettings = Config.getSetting("general", { "maxVolume": 100 });
-        }
+    readonly property PwNode effectiveSink: defaultSink || (outputs && outputs.length > 0 ? outputs[0] : null)
+    readonly property PwNode effectiveSource: defaultSource || (inputs && inputs.length > 0 ? inputs[0] : null)
+
+    readonly property int sinkVolumePercent: effectiveSink && effectiveSink.audio ? Math.round(effectiveSink.audio.volume * 100) : 0
+    readonly property bool sinkMuted: effectiveSink && effectiveSink.audio ? effectiveSink.audio.muted : false
+    readonly property int sourceVolumePercent: effectiveSource && effectiveSource.audio ? Math.round(effectiveSource.audio.volume * 100) : 0
+    readonly property bool sourceMuted: effectiveSource && effectiveSource.audio ? effectiveSource.audio.muted : false
+
+    property var _pendingVolumeNode: null
+    property int _pendingVolumePercent: -1
+
+    Timer {
+        id: volumeThrottleTimer
+        interval: 50
+        repeat: false
+        onTriggered: root.flushVolume()
     }
 
     function setDefaultOutput(node) {
@@ -172,6 +184,44 @@ Singleton {
 
     function setVolume(node, pct) {
         if (node && node.audio) node.audio.volume = Math.max(0, Math.min(root.maxVolumeFactor, pct / 100.0));
+    }
+
+    function _applyVolumeAndUnmute(node, percent) {
+        if (!node || !node.audio) return;
+        let pct = Math.max(0, Math.min(root.maxVolume, Math.round(Number(percent) || 0)));
+        if (pct > 0 && node.audio.muted) node.audio.muted = false;
+        root.setVolume(node, pct);
+    }
+
+    function setVolumeAndUnmute(node, percent, throttled) {
+        if (!node || !node.audio) return;
+        let pct = Math.max(0, Math.min(root.maxVolume, Math.round(Number(percent) || 0)));
+        if (throttled) {
+            if (root._pendingVolumeNode && root._pendingVolumeNode !== node && root._pendingVolumePercent >= 0) {
+                root._applyVolumeAndUnmute(root._pendingVolumeNode, root._pendingVolumePercent);
+            }
+            root._pendingVolumeNode = node;
+            root._pendingVolumePercent = pct;
+            if (!volumeThrottleTimer.running) volumeThrottleTimer.start();
+        } else {
+            if (root._pendingVolumeNode === node) {
+                volumeThrottleTimer.stop();
+                root._pendingVolumeNode = null;
+                root._pendingVolumePercent = -1;
+            }
+            root._applyVolumeAndUnmute(node, pct);
+        }
+    }
+
+    function flushVolume() {
+        volumeThrottleTimer.stop();
+        if (root._pendingVolumeNode && root._pendingVolumePercent >= 0) {
+            let n = root._pendingVolumeNode;
+            let pct = root._pendingVolumePercent;
+            root._pendingVolumeNode = null;
+            root._pendingVolumePercent = -1;
+            root._applyVolumeAndUnmute(n, pct);
+        }
     }
 
     function getNodeName(node) {

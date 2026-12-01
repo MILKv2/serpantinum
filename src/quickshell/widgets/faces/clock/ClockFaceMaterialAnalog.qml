@@ -6,6 +6,8 @@ Item {
     anchors.fill: parent
     clip: true
 
+    property bool previewMode: false
+
     property real minWidth: 100
     property real minHeight: 100
     property real maxWidth: 800
@@ -124,11 +126,13 @@ Item {
         return fallback;
     }
 
+    readonly property bool christmasRunning: Festive.decorations && root.visible
+
     readonly property color dialColor: resolveColor("primary_container", ThemeBackend.surface0)
     readonly property color hourHandColor: resolveColor("secondary", ThemeBackend.peach)
     readonly property color minuteHandColor: resolveColor("primary", ThemeBackend.mauve)
     readonly property color secondHandColor: resolveColor("tertiary", ThemeBackend.teal)
-    readonly property color indicatorColor: resolveColor("tertiary", resolveColor("secondary", ThemeBackend.peach))
+    readonly property color indicatorColor: Festive.decorations ? Festive.red : resolveColor("tertiary", resolveColor("secondary", ThemeBackend.peach))
 
     Item {
         anchors.fill: parent
@@ -238,6 +242,17 @@ Item {
                 anchors.bottom: parent.top
                 anchors.bottomMargin: -width / 2
                 antialiasing: true
+            }
+        }
+
+        Loader {
+            active: Festive.decorations
+            anchors.fill: parent
+            z: 4
+            sourceComponent: Component {
+                ClockMaterialAnalogChristmasDecor {
+                    running: root.christmasRunning
+                }
             }
         }
     }

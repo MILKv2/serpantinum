@@ -16,12 +16,12 @@ Item {
         } else if (typeof Caching !== "undefined" && Caching.serpantinumDir) {
             dir = Caching.serpantinumDir + "/src/assets/matugen";
         } else {
-            dir = Quickshell.env("HOME") + "/.local/share/serpantinum/src/assets/matugen";
+            dir = Caching.dataDir + "/src/assets/matugen";
         }
         return dir;
     }
     property string configPath: matugenBaseDir + "/config.toml"
-    readonly property string stateDir: (typeof Caching !== "undefined" && Caching.stateDir) ? Caching.stateDir : (Quickshell.env("HOME") + "/.local/state/serpantinum")
+    readonly property string stateDir: Caching.stateDir
     readonly property string palettePath: stateDir + "/matugen/palette.json"
 
     property var _pendingRequest: null
@@ -75,6 +75,20 @@ Item {
             || themeConfig.current === "matugen"
             || themeConfig.activePreset === "Matugen"
             || themeConfig.activePreset === undefined;
+    }
+
+    function modeOfColors(colorsObj) {
+        let hex = colorsObj && colorsObj.base ? colorsObj.base.toString().replace("#", "") : "";
+        if (hex.length === 3) {
+            hex = hex[0] + hex[0] + hex[1] + hex[1] + hex[2] + hex[2];
+        }
+        if (hex.length < 6) {
+            return "dark";
+        }
+        let r = parseInt(hex.substr(0, 2), 16) / 255;
+        let g = parseInt(hex.substr(2, 2), 16) / 255;
+        let b = parseInt(hex.substr(4, 2), 16) / 255;
+        return (0.2126 * r + 0.7152 * g + 0.0722 * b) > 0.5 ? "light" : "dark";
     }
 
     function toMd3(colorsObj) {
@@ -177,6 +191,9 @@ Item {
         }
 
         let cleanPath = imagePath.startsWith("file://") ? imagePath.substring(7) : imagePath;
+        if (/\.(mp4|mkv|mov|webm)$/i.test(cleanPath)) {
+            cleanPath = Caching.getCacheDir("wallpaper") + "/current_wallpaper.png";
+        }
         let themeConfig = Config.getSetting("theme", {});
         let selectedMode = mode || themeConfig.mode || "dark";
         let selectedType = schemeType || themeConfig.schemeType || "scheme-tonal-spot";
@@ -238,8 +255,7 @@ Item {
             return false;
         }
 
-        let themeConfig = Config.getSetting("theme", {});
-        let selectedMode = mode || themeConfig.mode || "dark";
+        let selectedMode = root.modeOfColors(colorsObj);
         let rawJson = JSON.stringify(colorsObj);
 
         if (root._hasGeneratedSuccessfully

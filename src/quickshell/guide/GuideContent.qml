@@ -10,8 +10,72 @@ Item {
     required property var popup
     property alias searchInput: searchField
     property alias searchResults: resultsList
+    function currentActiveItem() {
+        let w = contentRepeater.itemAt(popup.currentTab);
+        return w ? w.currentItem() : null;
+    }
 
     readonly property real searchHeaderHeight: popup.s(64)
+
+    component TabSlotLoader: Loader {
+        id: slotLoader
+        property int slotTabIndex: -1
+        property int slotSubTabIndex: -1
+        property string slotFile: ""
+        property bool slotEnabled: true
+        property bool slotCurrent: true
+
+        property int tabIndex: slotTabIndex
+        property int subTabIndex: slotSubTabIndex
+        readonly property int order: popup.tabLoadOrder(slotTabIndex, slotSubTabIndex)
+
+        anchors.fill: parent
+        asynchronous: false
+        active: slotEnabled
+        visible: slotEnabled && (slotCurrent || opacity > 0.001)
+        opacity: slotCurrent && status === Loader.Ready ? 1.0 : 0.0
+
+        Behavior on opacity {
+            NumberAnimation { duration: 150; easing.type: Easing.OutCubic }
+        }
+
+        function ensureLoaded() {
+            if (status === Loader.Null && slotFile !== "") {
+                let props = {
+                    "rootObj": popup,
+                    "tabIndex": slotTabIndex
+                };
+                if (slotSubTabIndex >= 0) {
+                    props["subTabIndex"] = slotSubTabIndex;
+                }
+                setSource(Qt.resolvedUrl(slotFile), props);
+            }
+        }
+
+        function release() {
+            if (status === Loader.Null) return;
+            popup.setSlotLoaded(order, false);
+            source = "";
+        }
+
+        onStatusChanged: {
+            if (status === Loader.Ready) popup.setSlotLoaded(order, true);
+            if (status === Loader.Error) {
+                console.warn("Guide tab failed to load:", source);
+            }
+        }
+
+        Connections {
+            target: popup
+            enabled: slotLoader.slotEnabled
+            function onRequestLoad(order) {
+                if (order === slotLoader.order) slotLoader.ensureLoaded();
+            }
+            function onReleaseTab(order) {
+                if (order === slotLoader.order && order !== popup.currentSlot) slotLoader.release();
+            }
+        }
+    }
 
     opacity: popup.introContent
     scale: 0.95 + (0.05 * popup.introContent)
@@ -20,7 +84,6 @@ Item {
     Item {
         id: body
         anchors.top: parent.top
-        anchors.topMargin: popup.s(4)
         anchors.bottom: parent.bottom
         anchors.left: parent.left
         anchors.right: parent.right
@@ -38,6 +101,13 @@ Item {
             property bool hasSubtabs: Boolean(tabData.subtabs && tabData.subtabs.length > 0)
             property alias singleLoader: singleTabLoader
             property alias subLoadersRepeater: subRepeat
+            function currentItem() {
+                if (hasSubtabs) {
+                    let sub = subRepeat.itemAt(popup.currentSubTab);
+                    return sub ? sub.item : null;
+                }
+                return singleTabLoader.item;
+            }
 
             property bool isCurrent: popup.currentTab === parentTabIndex
             visible: isCurrent || opacity > 0.001
@@ -61,151 +131,30 @@ Item {
                 when: tabContentWrapper.visible
             }
 
-            Loader {
+            TabSlotLoader {
                 id: singleTabLoader
-                anchors.fill: parent
-                asynchronous: false
-                active: !tabContentWrapper.hasSubtabs
-                visible: !tabContentWrapper.hasSubtabs && tabContentWrapper.visible
-                property int tabIndex: tabContentWrapper.parentTabIndex
-                property int subTabIndex: -1
-
-                function ensureLoaded() {
-                    if (status === Loader.Null && tabData.file) {
-                        setSource(tabData.file, {
-                            "rootObj": popup,
-                            "tabIndex": tabContentWrapper.parentTabIndex
-                        });
-                    }
-                }
-
-                onStatusChanged: {
-                    if (status === Loader.Error) {
-                        console.warn("Guide tab failed to load:", source);
-                    }
-                }
-
-                onLoaded: {
-                    popup.registerTabSearchItems(item);
-                    Qt.callLater(function() {
-                        popup.registerTabSearchItems(singleTabLoader.item);
-                    });
-                }
-
-                Component.onCompleted: {
-                    if (popup.visible && popup.currentTab === tabContentWrapper.parentTabIndex) ensureLoaded();
-                }
-
-                Connections {
-                    target: popup
-                    function onCurrentTabChanged() {
-                        if (popup.loadsTabs && popup.currentTab === tabContentWrapper.parentTabIndex && !tabContentWrapper.hasSubtabs) singleTabLoader.ensureLoaded();
-                    }
-                    function onVisibleChanged() {
-                        if (popup.visible && popup.currentTab === tabContentWrapper.parentTabIndex && !tabContentWrapper.hasSubtabs) singleTabLoader.ensureLoaded();
-                    }
-                    function onRequestLoad(order) {
-                        if (order === popup.tabLoadOrder(tabContentWrapper.parentTabIndex, -1)) singleTabLoader.ensureLoaded();
-                    }
-                    function onReleaseTabs() {
-                        if (popup.currentTab !== tabContentWrapper.parentTabIndex && singleTabLoader.status !== Loader.Null) singleTabLoader.source = "";
-                    }
-                }
-
-                Connections {
-                    target: singleTabLoader.item
-                    ignoreUnknownSignals: true
-                    function onSearchItemsChanged() {
-                        popup.registerTabSearchItems(singleTabLoader.item);
-                    }
-                    function onSearchEntriesChanged() {
-                        popup.registerTabSearchItems(singleTabLoader.item);
-                    }
-                }
+                slotTabIndex: tabContentWrapper.parentTabIndex
+                slotSubTabIndex: -1
+                slotFile: tabContentWrapper.tabData.file || ""
+                slotEnabled: !tabContentWrapper.hasSubtabs
+                slotCurrent: tabContentWrapper.visible
             }
 
             Repeater {
                 id: subRepeat
                 model: tabContentWrapper.hasSubtabs ? tabData.subtabs : []
 
-                delegate: Loader {
+                delegate: TabSlotLoader {
                     id: subTabLoader
-                    anchors.fill: parent
-                    asynchronous: false
+                    required property int index
+                    required property var modelData
                     property int subIndex: index
-                    property int tabIndex: tabContentWrapper.parentTabIndex
-                    property int subTabIndex: subIndex
                     property var subData: modelData
-
-                    property bool isSubCurrent: popup.currentTab === tabContentWrapper.parentTabIndex && popup.currentSubTab === subIndex
-                    visible: isSubCurrent || opacity > 0.001
-                    opacity: isSubCurrent ? 1.0 : 0.0
-
-                    Behavior on opacity {
-                        NumberAnimation { duration: 150; easing.type: Easing.OutCubic }
-                    }
-
-                    function ensureLoaded() {
-                        if (status === Loader.Null && subData.file) {
-                            setSource(subData.file, {
-                                "rootObj": popup,
-                                "tabIndex": tabContentWrapper.parentTabIndex
-                            });
-                            if (item && item.subTabIndex !== undefined) {
-                                item.subTabIndex = subIndex;
-                            }
-                        }
-                    }
-
-                    onStatusChanged: {
-                        if (status === Loader.Error) {
-                            console.warn("Guide tab failed to load:", source);
-                        }
-                    }
-
-                    onLoaded: {
-                        if (item && item.subTabIndex !== undefined) {
-                            item.subTabIndex = subIndex;
-                        }
-                        popup.registerTabSearchItems(item);
-                        Qt.callLater(function() {
-                            popup.registerTabSearchItems(subTabLoader.item);
-                        });
-                    }
-
-                    Component.onCompleted: {
-                        if (popup.visible && isSubCurrent) ensureLoaded();
-                    }
-
-                    Connections {
-                        target: popup
-                        function onCurrentTabChanged() {
-                            if (popup.loadsTabs && popup.currentTab === tabContentWrapper.parentTabIndex && popup.currentSubTab === subIndex) subTabLoader.ensureLoaded();
-                        }
-                        function onCurrentSubTabChanged() {
-                            if (popup.loadsTabs && popup.currentTab === tabContentWrapper.parentTabIndex && popup.currentSubTab === subIndex) subTabLoader.ensureLoaded();
-                        }
-                        function onVisibleChanged() {
-                            if (popup.visible && popup.currentTab === tabContentWrapper.parentTabIndex && popup.currentSubTab === subIndex) subTabLoader.ensureLoaded();
-                        }
-                        function onRequestLoad(order) {
-                            if (order === popup.tabLoadOrder(tabContentWrapper.parentTabIndex, subIndex)) subTabLoader.ensureLoaded();
-                        }
-                        function onReleaseTabs() {
-                            if (!subTabLoader.isSubCurrent && subTabLoader.status !== Loader.Null) subTabLoader.source = "";
-                        }
-                    }
-
-                    Connections {
-                        target: subTabLoader.item
-                        ignoreUnknownSignals: true
-                        function onSearchItemsChanged() {
-                            popup.registerTabSearchItems(subTabLoader.item);
-                        }
-                        function onSearchEntriesChanged() {
-                            popup.registerTabSearchItems(subTabLoader.item);
-                        }
-                    }
+                    slotTabIndex: tabContentWrapper.parentTabIndex
+                    slotSubTabIndex: index
+                    slotFile: modelData.file || ""
+                    slotEnabled: true
+                    slotCurrent: popup.currentTab === tabContentWrapper.parentTabIndex && popup.currentSubTab === index
                 }
             }
         }
@@ -215,9 +164,26 @@ Item {
     Rectangle {
         id: searchOverlay
         anchors.fill: parent
-        color: ThemeBackend.base
-        visible: popup.searchActive
+        color: Qt.alpha(ThemeBackend.base, ThemeBackend.elementOpacity)
+        topRightRadius: !I18n.rtl ? ThemeBackend.clampedBorderRadius : 0
+        bottomRightRadius: !I18n.rtl ? ThemeBackend.clampedBorderRadius : 0
+        topLeftRadius: I18n.rtl ? ThemeBackend.clampedBorderRadius : 0
+        bottomLeftRadius: I18n.rtl ? ThemeBackend.clampedBorderRadius : 0
+        property real reveal: popup.searchActive ? 1.0 : 0.0
+        Behavior on reveal { NumberAnimation { duration: 250; easing.type: Easing.OutQuint } }
+        visible: popup.searchActive || reveal > 0.001
+        opacity: reveal
         z: 10
+
+        WallpaperBlur {
+            z: -1
+            anchors.fill: parent
+            standalone: true
+            topLeftRadius: parent.topLeftRadius
+            topRightRadius: parent.topRightRadius
+            bottomLeftRadius: parent.bottomLeftRadius
+            bottomRightRadius: parent.bottomRightRadius
+        }
 
         Item {
             id: header
@@ -225,16 +191,18 @@ Item {
             anchors.left: parent.left
             anchors.right: parent.right
             height: contentArea.searchHeaderHeight
+            transform: Translate { y: popup.s(-10) * (1.0 - searchOverlay.reveal) }
 
             Input {
                 id: searchField
                 anchors.verticalCenter: parent.verticalCenter
                 anchors.left: parent.left
                 anchors.right: parent.right
-                anchors.leftMargin: popup.s(20)
-                anchors.rightMargin: popup.s(20)
-                implicitHeight: popup.s(38)
-                height: popup.s(38)
+                anchors.leftMargin: popup.s(12)
+                anchors.rightMargin: popup.s(12)
+                implicitHeight: popup.s(40)
+                height: popup.s(40)
+                leadingIcon: "󰍉"
                 placeholderText: I18n.t("guide.search.placeholder", "Search settings...")
                 showClearButton: true
                 fontPixelSize: popup.s(12)
@@ -277,9 +245,10 @@ Item {
             anchors.bottom: parent.bottom
             anchors.left: parent.left
             anchors.right: parent.right
-            anchors.leftMargin: popup.s(16)
-            anchors.rightMargin: popup.s(16)
+            anchors.leftMargin: popup.s(12)
+            anchors.rightMargin: popup.s(12)
             anchors.bottomMargin: popup.s(8)
+            transform: Translate { y: popup.s(12) * (1.0 - searchOverlay.reveal) }
         }
     }
 }

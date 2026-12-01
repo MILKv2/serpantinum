@@ -1,12 +1,17 @@
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "reusables"
 import "widgets"
+import "notifications/weather"
+import "notifications/battery"
 
 ShellRoot {
-    readonly property bool performanceMode: !!(Config.getSetting("general", {}).performance)
-    readonly property bool quickactionsEnabled: Config.getSetting("general", {}).quickactions !== false
-    readonly property bool dockEnabled: Config.getSetting("dock", {}).enabled !== false
+    id: shellRoot
+
+    readonly property bool performanceMode: !!(Config.getSetting("general.performance", false))
+    readonly property bool quickactionsEnabled: Config.getSetting("general.quickactions", true) !== false
+    readonly property bool dockEnabled: Config.getSetting("dock.enabled", true) !== false
 
     Connections {
         target: Quickshell
@@ -40,6 +45,11 @@ ShellRoot {
         function deactivate(): void {
             if (screenshotLoader.item) screenshotLoader.item.deactivate();
         }
+
+        function colorPicker(img: string, targetMon: string): void {
+            let overlay = ensureScreenshotOverlay();
+            if (overlay) overlay.toggleColorPicker(img, targetMon);
+        }
     }
 
     Main {}
@@ -49,11 +59,32 @@ ShellRoot {
     LockRedactor {}
     WorkspaceGroupsSync {}
 
-    Launcher {}
-    Clipboard {}    
+    IdleLazyLoader {
+        wanted: LauncherController.isVisible
+        Launcher {}
+    }
+    IdleLazyLoader {
+        wanted: ClipboardController.isVisible
+        Clipboard {}
+    }
+    IdleLazyLoader {
+        wanted: DashboardController.isVisible
+        Dashboard {}
+    }
 
-    Polkit {}
+    LazyLoader {
+        active: PolkitService.isActive
+        Polkit {}
+    }
     WellbeingLimitOverlay {}
+    LazyLoader {
+        active: WhatsNew.isOpen
+        WhatsNewPopup {}
+    }
+    LazyLoader {
+        active: CommunityPresets.popupOpen
+        PresetInstallPopup {}
+    }
     PopoutManager {}
 
     Loader {
@@ -61,7 +92,11 @@ ShellRoot {
         sourceComponent: Dock {}
     }
 
-    Idle {}
+    Idle {
+        id: idleService
+        Component.onCompleted: ShellRouter.registerIdle(idleService)
+        Component.onDestruction: ShellRouter.unregisterIdle(idleService)
+    }
     Variants {
         model: performanceMode ? [] : Quickshell.screens
         delegate: WidgetLoader {
@@ -85,5 +120,9 @@ ShellRoot {
         Qt.application.name = "serpantinum";
         FirstLaunch.checkFirstLaunch();
         SysNotif.checkBattery();
+        WeatherAlerts.isQuietNow();
+        GovAlerts.refresh();
+        DailyPing.start();
+        CommunityPresets.registerUrlHandler();
     }
 }

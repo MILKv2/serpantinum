@@ -13,10 +13,10 @@ GuideTab {
     property alias weekAppListModel: weekAppListModel
     property alias weekListModel: weekListModel
 
-    readonly property color textMain: ThemeBackend.liquidGlass ? "#ffffff" : ThemeBackend.text
-    readonly property color textSub: ThemeBackend.liquidGlass ? "#ffffff" : ThemeBackend.subtext0
-    readonly property color textDim: ThemeBackend.liquidGlass ? "#ffffff" : ThemeBackend.overlay0
-    readonly property color textAccent: ThemeBackend.liquidGlass ? "#ffffff" : ThemeBackend.mauve
+    readonly property color textMain: ThemeBackend.text
+    readonly property color textSub: ThemeBackend.subtext0
+    readonly property color textDim: ThemeBackend.overlay0
+    readonly property color textAccent: ThemeBackend.mauve
 
     readonly property var monthNames: [
         I18n.t("guide.wellbeing.months.january"),
@@ -102,7 +102,6 @@ GuideTab {
     property string todayIso: getIsoDate(new Date())
     readonly property bool isTodaySelected: getIsoDate(tabRoot.activeDate) === tabRoot.todayIso
 
-    readonly property string scriptsDir: rootObj.appPaths.qsDir + "/guide/wellbeing"
     readonly property string stateFilePath: rootObj.appPaths.getRunDir("focustime") + "/focustime_state.json"
 
     property real introHeader: 0.0
@@ -319,7 +318,7 @@ GuideTab {
             liveFileReader.reload();
         } else {
             tabRoot.lastLiveRaw = "";
-            let cmd = ["python3", tabRoot.scriptsDir + "/get_stats.py", getIsoDate(tabRoot.activeDate)];
+            let cmd = ["serpantinum-core", "screentime", "stats", getIsoDate(tabRoot.activeDate)];
             if (tabRoot.selectedAppClass !== "") {
                 cmd.push("--app");
                 cmd.push(tabRoot.selectedAppClass);
@@ -592,9 +591,7 @@ GuideTab {
     }
 
     function iconSource(ic) {
-        if (!ic) return "";
-        if (ic.startsWith("file://") || ic.startsWith("image://") || ic.startsWith("http://") || ic.startsWith("https://")) return ic;
-        return ic.startsWith("/") ? "file://" + ic : "image://icon/" + ic;
+        return AppMatcher.iconSource(ic);
     }
 
     function appInfo(appClass) {

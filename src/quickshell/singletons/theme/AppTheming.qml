@@ -16,11 +16,12 @@ Item {
     property bool _applyPending: false
     property bool _forcePending: false
     property bool _listPending: false
+    property bool _colorSchemePending: false
     property string _pendingEnabled: ""
 
-    readonly property string scriptPath: ((typeof Caching !== "undefined" && Caching.serpantinumDir) ? Caching.serpantinumDir : (Quickshell.env("HOME") + "/.local/share/serpantinum/src")) + "/scripts/theming/apptheme.py"
+    readonly property string scriptPath: (Caching.serpantinumDir || (Caching.dataDir + "/src")) + "/scripts/theming/apptheme.py"
     readonly property var processEnv: ({
-        "QS_STATE_DIR": (typeof Caching !== "undefined" && Caching.stateDir) ? Caching.stateDir : (Quickshell.env("HOME") + "/.local/state/serpantinum"),
+        "QS_STATE_DIR": Caching.stateDir,
         "QS_SETTINGS": Config.settingsJsonPath
     })
 
@@ -32,6 +33,10 @@ Item {
             if (apps[i].enabled) out.push(apps[i].id);
         }
         return out;
+    }
+
+    function requestColorSchemeSync() {
+        _colorSchemePending = true;
     }
 
     function apply(force) {
@@ -52,6 +57,10 @@ Item {
         if (_forcePending) {
             cmd.push("--force");
             _forcePending = false;
+        }
+        if (_colorSchemePending) {
+            cmd.push("--sync-color-scheme");
+            _colorSchemePending = false;
         }
         _applyPending = false;
         applyProcess.command = cmd;
@@ -85,7 +94,7 @@ Item {
     }
 
     function openFolder(path) {
-        Quickshell.execDetached(["bash", "-c", "mkdir -p \"$1\" && xdg-open \"$1\"", "_", path || userDir]);
+        AppMatcher.execDetached(["bash", "-c", "mkdir -p \"$1\" && xdg-open \"$1\"", "_", path || userDir]);
     }
 
     function _runAction(kind, args) {

@@ -26,9 +26,6 @@ log_widget_launch() {
     local target="$1"
     [[ -z "$target" ]] && return
 
-    local rank_script="$SCRIPT_DIR/../quickshell/launcher/app_rank.py"
-    [[ -f "$rank_script" ]] || rank_script="$HOME/.config/quickshell/launcher/app_rank.py"
-
     local app_name="$target"
     if command -v t &>/dev/null; then
         case "$target" in
@@ -43,10 +40,10 @@ log_widget_launch() {
         esac
     fi
 
-    if [[ -f "$rank_script" ]]; then
-        python3 "$rank_script" --log-launch --name "$target" >/dev/null 2>&1 &
+    if command -v serpantinum-core &>/dev/null; then
+        serpantinum-core launcher log "$target" >/dev/null 2>&1 &
         if [[ -n "$app_name" && "$app_name" != "$target" && "$app_name" != "widgets."* ]]; then
-            python3 "$rank_script" --log-launch --name "$app_name" >/dev/null 2>&1 &
+            serpantinum-core launcher log "$app_name" >/dev/null 2>&1 &
         fi
     fi
 }
@@ -90,6 +87,12 @@ if [[ "$ACTION" =~ ^[0-9]+$ ]]; then
             { mmsg dispatch "tag,$ACTION" && mmsg dispatch "view,$ACTION"; } >/dev/null 2>&1 &
         else
             mmsg dispatch "view,$ACTION" >/dev/null 2>&1 &
+        fi
+    elif [[ "$DE" == *"umbriel"* ]] || [[ -n "${UMBRIEL_SOCKET:-}" ]]; then
+        if [[ "$TARGET" == "move" ]]; then
+            { umbriel msg window-move-to-workspace "$ACTION" 2>/dev/null || umbriel msg "window-move-to-workspace:$ACTION"; } >/dev/null 2>&1 &
+        else
+            { umbriel msg workspace-switch "$ACTION" 2>/dev/null || umbriel msg "workspace-switch:$ACTION"; } >/dev/null 2>&1 &
         fi
     elif [[ "$DE" == *"sway"* ]] || [[ -n "${SWAYSOCK:-}" ]]; then
         if [[ "$TARGET" == "move" ]]; then
@@ -179,9 +182,9 @@ if monOf(id) and monOf(id) ~= mon then hl.dispatch(hl.dsp.workspace.move({ works
         fi
 
         if [[ "$TARGET" == "move" ]]; then
-            hyprctl dispatch movetoworkspace "$TARGET_WS" >/dev/null 2>&1 || hyprctl dispatch 'hl.dsp.window.move({ workspace = "'"$TARGET_WS"'" })' >/dev/null 2>&1 &
+            { [ "$(hyprctl dispatch movetoworkspace "$TARGET_WS" 2>/dev/null)" = ok ] || hyprctl dispatch 'hl.dsp.window.move({ workspace = "'"$TARGET_WS"'" })' >/dev/null 2>&1; } &
         else
-            hyprctl dispatch workspace "$TARGET_WS" >/dev/null 2>&1 || hyprctl dispatch 'hl.dsp.focus({ workspace = "'"$TARGET_WS"'" })' >/dev/null 2>&1 &
+            { [ "$(hyprctl dispatch workspace "$TARGET_WS" 2>/dev/null)" = ok ] || hyprctl dispatch 'hl.dsp.focus({ workspace = "'"$TARGET_WS"'" })' >/dev/null 2>&1; } &
         fi
     fi
 

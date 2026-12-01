@@ -7,77 +7,22 @@ import "../../../"
 import "../../"
 import "../../WorkspaceGroups.js" as WorkspaceGroups
 
-Item {
+BarFaceBase {
     id: root
 
-    property var module: null
-    property var widget: root
-
-    property string orientation: module ? module.orientation : "horizontal"
-    readonly property bool isVertical: orientation === "vertical"
-
-    readonly property bool isCompact: module ? module.isCompact : false
-    readonly property var barWindow: module ? module.barWindow : null
-    readonly property bool moduleActive: module ? module.moduleActive : true
+    readonly property color moduleAccent: themeAccent("workspaces")
 
     readonly property string myOutput: (barWindow && barWindow.screen && barWindow.screen.name) ? barWindow.screen.name : ""
-    readonly property int niriActiveIndex: NiriState.activeIndexFor(myOutput)
-    readonly property var niriOccupiedMap: NiriState.occupiedMap
-    readonly property var niriExistingMap: NiriState.existingMap
-    readonly property int niriMaxWorkspaceIndex: NiriState.maxWorkspaceIndex
-    property bool niriSubscribed: false
 
-    function syncNiriSubscription() {
-        let want = Compositor.name === "niri" && moduleActive;
-        if (want === niriSubscribed) return;
-        niriSubscribed = want;
-        if (want) NiriState.subscribe();
-        else NiriState.unsubscribe();
-    }
-
-    readonly property int mangoActiveIndex: MangoState.activeIndexFor(myOutput)
-    readonly property var mangoOccupiedMap: MangoState.occupiedByOutput
-    readonly property int mangoTagCount: MangoState.tagCount
-    property bool mangoSubscribed: false
-
-    function syncMangoSubscription() {
-        let want = Compositor.name === "mango" && moduleActive;
-        if (want === mangoSubscribed) return;
-        mangoSubscribed = want;
-        if (want) MangoState.subscribe();
-        else MangoState.unsubscribe();
-    }
-    readonly property int swayActiveIndex: SwayState.activeIndexFor(myOutput)
-    readonly property var swayOccupiedMap: SwayState.occupiedMap
-    property bool swaySubscribed: false
-
-    function syncSwaySubscription() {
-        let want = Compositor.name === "sway" && moduleActive;
-        if (want === swaySubscribed) return;
-        swaySubscribed = want;
-        if (want) SwayState.subscribe();
-        else SwayState.unsubscribe();
-    }
-
-    property int configRevision: 0
-
-    Connections {
-        target: (typeof Config !== "undefined") ? Config : null
-        function onSettingsLoaded() { root.configRevision++; }
-        function onRawSettingsChanged() { root.configRevision++; }
+    SubscriptionGate {
+        target: Compositor
+        wanted: root.moduleActive
     }
 
     property string workspacesStyle: {
         let dummy = configRevision;
         if (module && module.variant) return module.variant;
-        if (isVertical) {
-            let bs = (typeof Config !== "undefined") ? Config.getSetting("bar", {}) : {};
-            if (bs && bs.workspacesStyle) return bs.workspacesStyle;
-        } else if (typeof Config !== "undefined" && Config.rawSettings && Config.rawSettings.bar) {
-            if (Config.rawSettings.bar.workspacesStyle) return Config.rawSettings.bar.workspacesStyle;
-            if (Config.rawSettings.bar.workspaces && Config.rawSettings.bar.workspaces.style) return Config.rawSettings.bar.workspaces.style;
-        }
-        return "pills";
+        return String(readSetting("workspacesStyle", "workspaces.style", "pills"));
     }
 
     // Display count, independent of the group. When "follows count" is off the bar
@@ -129,7 +74,7 @@ Item {
         return {};
     }
 
-    readonly property bool perMonitorNumbering: Compositor.name === "hyprland" && !workspaceGroupsPerMonitor && workspacesSettings.perMonitorNumbering === true
+    readonly property bool perMonitorNumbering: Compositor.supportsPerMonitorWorkspaceNumbering && !groupsActive && workspacesSettings.perMonitorNumbering === true
     readonly property var monitorBlock: {
         let m = workspacesSettings.monitors;
         return (perMonitorNumbering && m && m[myOutput]) ? m[myOutput] : null;
@@ -143,11 +88,22 @@ Item {
         return (blockSize > 0 && n >= 1) ? n - 1 : 0;
     }
 
-    readonly property int hyprActiveId: {
-        if (Compositor.name !== "hyprland") return -1;
-        const mon = Hyprland.monitors.values.find(m => m.name === myOutput);
-        const ws = (mon && mon.activeWorkspace) ? mon.activeWorkspace : Hyprland.focusedWorkspace;
-        return ws ? ws.id : -1;
+    property int activeIndex: {
+        let rev = Compositor.workspacesRevision;
+        if (rev < 0) return -1;
+        let idx = Compositor.activeWorkspaceIndexFor(myOutput);
+        if (idx < 0) return -1;
+        if (groupsActive) {
+            // Compositor reports this monitor's own active workspace, so an
+            // unfocused screen keeps showing where it stands.
+            idx -= groupOffset;
+            return (idx >= 0 && idx < groupSize) ? idx : -1;
+        }
+        if (perMonitorNumbering) {
+            idx -= hyprBase;
+            if (blockSize > 0 && idx >= blockSize) return -1;
+        }
+        return idx >= 0 ? idx : -1;
     }
 
     // The block size, shared by every bar and by qs_manager.sh. Deliberately not
@@ -182,11 +138,12 @@ Item {
     // The stride is the configured count, not the grown one: workspaceCount can
     // expand past it to show an out-of-range workspace, and a moving stride would
     // shift every other monitor's block along with it.
+    // Hyprland only: the other compositors track their own active index and
+    // dispatch plain numbers, so an offset would desync the pills from focus.
+    readonly property bool groupsActive: workspaceGroupsPerMonitor && Compositor.name === "hyprland"
+
     readonly property int groupOffset: {
-        if (!workspaceGroupsPerMonitor) return 0;
-        // Hyprland only: the niri, sway and mango paths track their own active index and
-        // dispatch plain numbers, so an offset would desync the pills from focus.
-        if (Compositor.name !== "hyprland") return 0;
+        if (!groupsActive) return 0;
         if (!barWindow || !barWindow.screen) return 0;
         // Ordered left to right, y breaking ties so stacked screens keep a stable
         // order. Matched by name rather than by x, because two screens can sit at
@@ -196,109 +153,45 @@ Item {
         return (i < 0 ? 0 : i) * groupSize;
     }
 
-    // Index inside this bar's own group, or -1 when another monitor is focused.
-    readonly property int hlLocalIndex: {
-        const fw = Hyprland.focusedWorkspace;
-        if (!fw) return -1;
-        const l = fw.id - groupOffset - 1;
-        return (l >= 0 && l < groupSize) ? l : -1;
-    }
-    // When focus is on the other screen we keep the last local one, so an unfocused
-    // monitor's bar still shows where that monitor stands instead of going blank.
-    property int lastLocalIndex: -1
-    onHlLocalIndexChanged: if (hlLocalIndex >= 0) lastLocalIndex = hlLocalIndex;
-
     // Growth is capped at the group with per-monitor groups on: a workspace past
     // it belongs to another monitor, so growing further would render that
     // monitor's ids here. Inside the group it still grows, which is what lets a
     // bar display fewer workspaces than the block actually spans.
     property int workspaceCount: {
-        let base = baseWorkspaceCount;
-        let act = activeIndex;
-        let count = base;
-        if (act >= count) count = act + 1;
-        if (Compositor.name === "niri" && niriMaxWorkspaceIndex >= count) count = niriMaxWorkspaceIndex + 1;
-        if (Compositor.name === "mango" && mangoTagCount > 0) count = Math.min(count, mangoTagCount);
+        let rev = Compositor.workspacesRevision;
+        if (rev < 0) return 2;
+        if (groupsActive) {
+            // Compositor.workspaceCountFor grows on absolute ids, which would
+            // count the other monitors' blocks; grow inside our own block instead.
+            let count = baseWorkspaceCount;
+            let act = activeIndex;
+            if (act >= count) count = act + 1;
+            for (let i = count; i < groupSize; i++) {
+                if (Compositor.isWorkspaceOccupied(myOutput, groupOffset + i)) count = i + 1;
+            }
+            return Math.max(2, Math.min(count, groupSize));
+        }
+        let count = Compositor.workspaceCountFor(myOutput, baseWorkspaceCount);
         if (blockSize > 0) count = Math.min(count, blockSize);
-        if (workspaceGroupsPerMonitor) count = Math.min(count, groupSize);
         return Math.max(2, count);
     }
 
-    property bool hideEmptyWorkspaces: {
-        let dummy = configRevision;
-        if (isVertical) {
-            let bs = (typeof Config !== "undefined") ? Config.getSetting("bar", {}) : {};
-            if (bs && bs.hideEmptyWorkspaces !== undefined) return Boolean(bs.hideEmptyWorkspaces);
-        } else if (typeof Config !== "undefined" && Config.rawSettings && Config.rawSettings.bar) {
-            if (Config.rawSettings.bar.hideEmptyWorkspaces !== undefined)
-                return Boolean(Config.rawSettings.bar.hideEmptyWorkspaces);
-        }
-        return false;
+    readonly property ListModel slotModel: ListModel {}
+
+    function syncSlots() {
+        while (slotModel.count < workspaceCount) slotModel.append({ slot: slotModel.count });
+        while (slotModel.count > workspaceCount) slotModel.remove(slotModel.count - 1);
     }
 
-    ListModel {
-        id: workspaceListModel
-    }
+    onWorkspaceCountChanged: syncSlots()
+    Component.onCompleted: syncSlots()
 
-    function syncModel() {
-        let target = workspaceCount;
-        while (workspaceListModel.count < target) {
-            workspaceListModel.append({ "modelData": workspaceListModel.count });
-        }
-        while (workspaceListModel.count > target) {
-            workspaceListModel.remove(workspaceListModel.count - 1);
-        }
-    }
-
-    onWorkspaceCountChanged: syncModel()
-
-    function findRepeater(obj) {
-        if (!obj) return null;
-        if (obj.model !== undefined && obj.count !== undefined && typeof obj.itemAt === "function") {
-            return obj;
-        }
-        if (obj.children) {
-            for (let i = 0; i < obj.children.length; i++) {
-                let res = findRepeater(obj.children[i]);
-                if (res) return res;
-            }
-        }
-        if (obj.data) {
-            for (let j = 0; j < obj.data.length; j++) {
-                let res = findRepeater(obj.data[j]);
-                if (res) return res;
-            }
-        }
-        return null;
-    }
-
-    function attachModel() {
-        if (faceLoader.item) {
-            faceLoader.item.widget = root;
-            let rep = findRepeater(faceLoader.item);
-            if (rep && rep.model !== workspaceListModel) {
-                rep.model = workspaceListModel;
-            }
-        }
-    }
-
-    function s(val) {
-        if (barWindow && typeof barWindow.s === "function") return barWindow.cs(val);
-        if (typeof Scaler !== "undefined" && typeof Scaler.s === "function") return Math.round(Scaler.s(val));
-        return val;
-    }
-
-    function wsForId(id) {
-        if (Compositor.name !== "hyprland") return null;
-        return Hyprland.workspaces.values.find(w => w.id === id) ?? null;
-    }
+    property bool hideEmptyWorkspaces: Boolean(readSetting("hideEmptyWorkspaces", "", false))
 
     function isOccupied(index) {
-        if (Compositor.name === "niri") return !!(niriExistingMap[index] && niriOccupiedMap[index]);
-        if (Compositor.name === "sway") return !!swayOccupiedMap[index];
-        if (Compositor.name === "mango") return !!(mangoOccupiedMap && MangoState.isOccupied(myOutput, index));
-        let ws = wsForId(hyprBase + index + 1 + groupOffset);
-        return ws !== null && ws.toplevels && ws.toplevels.values && ws.toplevels.values.length > 0;
+        let rev = Compositor.workspacesRevision;
+        if (rev < 0) return false;
+        return Compositor.isWorkspaceOccupied(myOutput, (perMonitorNumbering ? hyprBase : 0) + groupOffset + index);
     }
 
     function isShown(index) {
@@ -306,80 +199,55 @@ Item {
         return index === activeIndex || isOccupied(index);
     }
 
+    readonly property var shownIndices: {
+        let rev = Compositor.workspacesRevision;
+        if (rev < 0) return [];
+        let _a = activeIndex;
+        let _c = workspaceCount;
+        let _h = hideEmptyWorkspaces;
+        let ids = [];
+        for (let i = 0; i < _c; i++) {
+            if (isShown(i)) ids.push(i);
+        }
+        return ids;
+    }
+    readonly property int shownCount: shownIndices.length
+
     function focusWorkspace(index) {
-        let wsId = (Compositor.name !== "hyprland" ? 0 : hyprBase) + index + 1;
-        if (Compositor.name === "niri") {
-            Quickshell.execDetached(["niri", "msg", "action", "focus-workspace", wsId.toString()]);
-        } else if (Compositor.name === "sway") {
-            SwayState.focusWorkspace(index);
-        } else if (Compositor.name === "mango") {
-            Quickshell.execDetached(["mmsg", "dispatch", "view," + wsId]);
-        } else if (Compositor.name === "hyprland") {
-            if (workspaceGroupsPerMonitor && barWindow && barWindow.screen) {
-                // Bring the workspace to this bar's screen if it lives on another
-                // one, instead of letting focus jump there (WorkspaceGroups.js).
-                let names = Quickshell.screens.map(sc => sc)
-                    .sort((a, b) => (a.x - b.x) || (a.y - b.y))
-                    .map(sc => String(sc.name));
-                Hyprland.dispatch(WorkspaceGroups.switchLua(names, groupSize, barWindow.screen.name, wsId + groupOffset, "focus"));
-            } else {
-                Hyprland.dispatch("hl.dsp.focus({ workspace = " + (wsId + groupOffset) + " })");
-            }
+        if (groupsActive && barWindow && barWindow.screen) {
+            // Bring the workspace to this bar's screen if it lives on another
+            // one, instead of letting focus jump there (WorkspaceGroups.js).
+            let names = Quickshell.screens.map(sc => sc)
+                .sort((a, b) => (a.x - b.x) || (a.y - b.y))
+                .map(sc => String(sc.name));
+            Hyprland.dispatch(WorkspaceGroups.switchLua(names, groupSize, barWindow.screen.name, groupOffset + index + 1, "focus"));
+            return;
         }
-    }
-
-    property int activeIndex: {
-        let idx = -1;
-        if (Compositor.name === "niri") {
-            idx = (niriExistingMap[niriActiveIndex] || Object.keys(niriExistingMap).length === 0) ? niriActiveIndex : -1;
-        } else if (Compositor.name === "sway") {
-            idx = swayActiveIndex;
-        } else if (Compositor.name === "mango") {
-            idx = mangoActiveIndex;
-        } else {
-            // Sticky only makes sense with per-monitor groups; without them the
-            // index stays absolute so the list can grow past the configured count.
-            if (workspaceGroupsPerMonitor) return lastLocalIndex;
-            if (hyprActiveId < 0) return -1;
-            idx = hyprActiveId - 1 - hyprBase;
-            if (blockSize > 0 && idx >= blockSize) idx = -1;
-        }
-        return idx >= 0 ? idx : -1;
-    }
-
-    Component.onCompleted: {
-        syncNiriSubscription();
-        syncMangoSubscription();
-        syncSwaySubscription();
-        syncModel();
-    }
-
-    Component.onDestruction: {
-        if (niriSubscribed) NiriState.unsubscribe();
-        if (mangoSubscribed) MangoState.unsubscribe();
-        if (swaySubscribed) SwayState.unsubscribe();
-    }
-
-    onModuleActiveChanged: {
-        syncNiriSubscription();
-        syncMangoSubscription();
-        syncSwaySubscription();
-    }
-
-    Connections {
-        target: Compositor
-        function onNameChanged() { root.syncSwaySubscription(); }
+        Compositor.focusWorkspace(myOutput, (perMonitorNumbering ? hyprBase : 0) + index);
     }
 
     property real targetLength: (moduleActive && workspaceCount > 0 && faceLoader.item) ? (isVertical ? faceLoader.item.implicitHeight : faceLoader.item.implicitWidth) + s(isCompact ? 18 : 22) : 0
     implicitWidth: isVertical ? (parent ? parent.width : 0) : targetLength
     implicitHeight: isVertical ? targetLength : (parent ? parent.height : 0)
 
-    property real wheelAccumulator: 0
-    Timer {
-        id: wsWheelTimer
-        interval: 200
-        onTriggered: root.wheelAccumulator = 0
+    WheelStepper {
+        id: wsWheel
+        threshold: 120
+        resetInterval: 200
+        onStepped: delta => {
+            if (root.workspaceCount <= 1) return;
+            if (root.perMonitorNumbering || root.groupsActive) {
+                let cur = root.activeIndex;
+                let nextIndex = cur < 0
+                    ? (delta > 0 ? (root.workspaceCount - 1) : 0)
+                    : (delta > 0 ? ((cur - 1 + root.workspaceCount) % root.workspaceCount) : ((cur + 1) % root.workspaceCount));
+                if (nextIndex !== root.activeIndex) {
+                    root.focusWorkspace(nextIndex);
+                }
+            } else {
+                Compositor.stepWorkspace(root.myOutput, -delta, root.workspaceCount);
+            }
+        }
     }
 
     MouseArea {
@@ -388,40 +256,7 @@ Item {
         z: 10
         acceptedButtons: Qt.NoButton
         cursorShape: Qt.PointingHandCursor
-        onWheel: wheel => {
-            wsWheelTimer.restart();
-            root.wheelAccumulator += wheel.angleDelta.y;
-            const threshold = 120;
-            if (Math.abs(root.wheelAccumulator) >= threshold) {
-                let steps = Math.trunc(root.wheelAccumulator / threshold);
-                root.wheelAccumulator = root.wheelAccumulator % threshold;
-
-                if (root.workspaceCount > 1) {
-                    if (Compositor.name === "niri") {
-                        if (steps > 0) {
-                            Quickshell.execDetached(["niri", "msg", "action", "focus-workspace-up"]);
-                        } else if (steps < 0) {
-                            Quickshell.execDetached(["niri", "msg", "action", "focus-workspace-down"]);
-                        }
-                    } else {
-                        let cur = root.activeIndex;
-                        let nextIndex = 0;
-                        if (cur < 0) {
-                            nextIndex = steps > 0 ? (root.workspaceCount - 1) : 0;
-                        } else {
-                            if (steps > 0) {
-                                nextIndex = (cur - 1 + root.workspaceCount) % root.workspaceCount;
-                            } else if (steps < 0) {
-                                nextIndex = (cur + 1) % root.workspaceCount;
-                            }
-                        }
-                        if (nextIndex !== root.activeIndex) {
-                            root.focusWorkspace(nextIndex);
-                        }
-                    }
-                }
-            }
-        }
+        onWheel: wheel => wsWheel.feed(wheel.angleDelta.y)
     }
 
     Loader {
@@ -435,15 +270,8 @@ Item {
         anchors.horizontalCenter: root.isVertical ? parent.horizontalCenter : undefined
         source: BarModuleRegistry.variantFaceFile("workspaces", root.workspacesStyle)
         onLoaded: {
-            attachModel();
-            attachTimer.restart();
+            if (item) item.widget = root;
         }
-    }
-
-    Timer {
-        id: attachTimer
-        interval: 0
-        onTriggered: root.attachModel()
     }
 
     Binding {

@@ -28,17 +28,19 @@ const sidebars: SidebarsConfig = {
             'configure/compositors/niri',
             'configure/compositors/sway',
             'configure/compositors/mango',
+            'configure/compositors/umbriel',
           ],
         },
       ],
     },
     {
       type: 'category',
-      label: 'Audio engine',
+      label: 'Components',
       collapsible: false,
       items: [
-        'audio/audio-engine',
-        'audio/installation',
+        'components/serpantinum-audio',
+        'components/serpantinum-core',
+        'components/serpantinum-gamma',
       ],
     },
     {
@@ -50,6 +52,7 @@ const sidebars: SidebarsConfig = {
         'cli/daemon',
       ],
     },
+    'telemetry',
   ],
 };
 
